@@ -7,6 +7,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install numpy httpx pytest ruff faiss-cpu
+      - run: pip install -r requirements-service.txt faiss-cpu pytest ruff
       - run: ruff check .
       - run: pytest -q
+      - name: JavaScript syntax
+        run: for f in docs/*.js e2e/*.mjs; do node --check "$f"; done

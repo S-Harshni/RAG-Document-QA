@@ -10,3 +10,6 @@ data/lakehouse/
 out/
 results/llm_cache.jsonl
 *.log
+node_modules/
+.venv-conda/
+.env

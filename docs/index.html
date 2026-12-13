@@ -3,27 +3,39 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RAG Document QA</title>
-<meta name="description" content="Retrieval-augmented question answering: chunking, a FAISS vector store, hybrid retrieval, open-source language models, prompt-injection tests and an agent, all measured.">
+<title>RAG Document QA · cited answers over your documents</title>
+<meta name="description" content="Ask questions over your own documents: hybrid BM25 and embedding retrieval, answers with inline citations, refusals when the evidence is missing and a visible prompt-injection check. With the full SQuAD evaluation behind it.">
+<meta name="theme-color" content="#0b0d10">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0d10'/%3E%3Cpath d='M9 9h10M9 14h14M9 19h8' stroke='%23e8eaed' stroke-width='2.2' stroke-linecap='round'/%3E%3Crect x='19' y='17' width='6' height='6' rx='1.5' fill='%23f2b84b'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <div class="wrap">
   <header class="top">
-    <div>
-      <h1>RAG Document QA</h1>
-      <p class="lede" id="lede">Loading…</p>
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M9 9h10M9 14h14M9 19h8"/><rect class="mark" x="19" y="17" width="6" height="6" rx="1.5"/></svg>
+      <div>
+        <h1>RAG Document QA</h1>
+        <p class="lede">Ask questions over your own documents. Hybrid retrieval, answers that cite their passages, a refusal when the evidence is missing, and a visible prompt-injection check, with the measured SQuAD evaluation behind every choice.</p>
+      </div>
     </div>
     <div class="actions">
-      <button class="ghost" type="button" id="theme">Dark mode</button>
-      <a class="ghost" href="https://github.com/S-Harshni/RAG-Document-QA">Source on GitHub</a>
+      <span class="pill" id="runtime" aria-live="polite">Connecting…</span>
+      <button class="btn ghost" type="button" id="theme">Light</button>
+      <a class="btn ghost" href="https://github.com/S-Harshni/RAG-Document-QA">Source</a>
     </div>
   </header>
   <nav class="tabs" id="tabs" aria-label="Sections"></nav>
-  <main id="main"></main>
+  <main id="main" tabindex="-1"><p class="loading">Loading…</p></main>
   <footer class="foot" id="foot"></footer>
 </div>
 <script src="charts.js"></script>
+<script src="rag.js"></script>
+<script src="workspace.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

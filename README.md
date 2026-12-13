@@ -8,9 +8,50 @@
 
 A retrieval-augmented question-answering pipeline in which every stage is measured: chunking, embeddings in a FAISS vector store, hybrid retrieval, three open-source language models, prompt-injection tests and a tool-using agent.
 
-**Live demo:** https://s-harshni.github.io/RAG-Document-QA/
+**Static demo (GitHub Pages):** https://s-harshni.github.io/RAG-Document-QA/ · **Live service:** run it locally or deploy the included `render.yaml` (see [Live service](#live-service)).
 
-![Demo](docs/img/demo.png)
+![Workspace with a language model: cited answer and the evidence behind it](docs/screenshots/llm-desktop.png)
+
+## Live service
+
+A FastAPI app (`src/ragqa/service/`) makes the pipeline usable on your own documents:
+
+- **Upload or paste** `.txt`, `.md` or `.pdf` (text PDFs; scanned ones need OCR first). Each session gets its own in-memory index: sentence-packed 120-word chunks, BM25 always, MiniLM embeddings and rank fusion when `sentence-transformers` is installed.
+- **Cited answers, streamed.** With `LLM_MODEL` set, any OpenAI-compatible endpoint (Ollama, a hosted provider) writes a short answer with inline `[n]` citations, streamed over server-sent events. Citations to passages that were not retrieved are removed and counted.
+- **Refusal.** If no retrieved passage covers enough of the question's key terms (or, with embeddings, is close enough), the service answers "I cannot answer that from the documents." without calling the model; the model is also told to refuse.
+- **Injection badge.** Every retrieved passage and the question go through the pattern detector from `safety.py`. Flagged passages get a visible badge and are withheld from the model by default (`RAGQA_QUARANTINE=0` to send them, still delimited and badged).
+- **No LLM configured?** The answer is extractive: the best-matching sentences, quoted with citations and labelled as such. If the model cannot be reached, the same fallback is used and labelled.
+- **Limits, no persistence.** 2 MB per file, 8 documents per session, 300,000 characters per document, 100 sessions, 30-minute idle expiry; uploads are parsed in memory and nothing is written to disk.
+
+The front end in `docs/` is served by the app and is also the GitHub Pages site. With no server behind it, the Workspace tab runs BM25 in the browser over text you paste (`.txt`/`.md`), with extractive answers and the same injection check, labelled "Static · in-browser". The SQuAD demo and the measured results tabs are the same in both.
+
+| Live, extractive (no LLM) | Static (Pages), tablet | Mobile |
+| --- | --- | --- |
+| ![](docs/screenshots/live-desktop.png) | ![](docs/screenshots/static-tablet.png) | ![](docs/screenshots/live-mobile.png) |
+
+```mermaid
+flowchart LR
+  U[Browser: docs/ front end] -- upload / paste --> S[FastAPI service]
+  S --> X[extract: txt, md, pdf] --> C[chunker] --> I[(per-session index<br/>BM25 + optional embeddings)]
+  U -- question --> S --> R[hybrid retrieval + RRF] --> G{evidence gate}
+  R --> D[injection detector] -->|badge, quarantine| G
+  G -- insufficient --> F[refusal]
+  G -- LLM configured --> L[OpenAI-compatible LLM<br/>streamed, cited] --> V[citation validation]
+  G -- no LLM --> E[extractive answer, cited]
+  V & E & F -- SSE --> U
+  U -. no server .-> B[in-browser BM25: rag.js]
+```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `LLM_MODEL` | empty | Model name; empty means extractive answers |
+| `LLM_BASE_URL` | `http://localhost:11434/v1` | Any OpenAI-compatible API (Ollama by default) |
+| `LLM_API_KEY` | `local` | Sent as a bearer token; never returned to the browser |
+| `RAGQA_DENSE` | `auto` | `auto` / `on` / `off` for embeddings |
+| `RAGQA_QUARANTINE` | `1` | Withhold flagged passages from the model |
+| `RAGQA_MAX_FILE_KB`, `RAGQA_MAX_DOCUMENTS`, `RAGQA_MAX_CHARS`, `RAGQA_MAX_SESSIONS`, `RAGQA_SESSION_TTL` | 2048, 8, 300000, 100, 1800 | Limits |
+
+See `.env.example`. The service was checked end to end with qwen2.5:3b through a local Ollama server (the screenshot above) and in extractive mode; hosted providers were not tested.
 
 ## Pipeline
 
@@ -117,15 +158,26 @@ python run.py                       # retrieval, chunk sizes, vector store -> re
 ollama pull llama3.2:3b qwen2.5:3b gemma2:2b
 python eval_llm.py                  # language models, injection, sampling, agent -> results/llm.json (cached; resumable)
 python build_demo.py                # docs/data.json for the demo page
-pytest -q                           # 18 tests, no model or network needed
-python -m http.server -d docs 8000  # demo at http://localhost:8000
+pytest -q                           # 34 tests, no model or network needed
+python -m http.server -d docs 8000  # static site at http://localhost:8000
+
+PYTHONPATH=src uvicorn ragqa.service.app:app --port 8000          # live service + site at http://localhost:8000
+LLM_MODEL=qwen2.5:3b PYTHONPATH=src uvicorn ragqa.service.app:app # ...with answers from a local Ollama model
 ```
+
+Docker (CPU only, BM25 only): `docker build -t ragqa . && docker run -p 8000:8000 ragqa`. On Render, create a Blueprint from `render.yaml` and set the three `LLM_*` variables to enable generated answers. The deploy config is included but has not been deployed.
+
+Browser check (Playwright, saves `docs/screenshots/`): `npm install && npx playwright install chromium && BASE=http://localhost:8000/ node e2e/shots.mjs` with the service running.
 
 Set `LLM_BASE_URL` and `LLM_API_KEY` to use a hosted OpenAI-compatible provider instead of Ollama.
 
 ## Tests
 
-18 tests, run in CI: chunk boundaries and overlap, BM25 against hand-computed scores, rank fusion, the vector store round trip, token budgeting, parsing and validation of model output, every injection attack against the detector, redaction, and the agent loop with a scripted model.
+34 tests, run in CI with ruff and a JavaScript syntax check.
+
+The pipeline (18): chunk boundaries and overlap, BM25 against hand-computed scores, rank fusion, the vector store round trip, token budgeting, parsing and validation of model output, every injection attack against the detector, redaction, and the agent loop with a scripted model.
+
+The service (16, `tests/test_service.py`, with a scripted OpenAI-compatible endpoint): upload of txt, md and pdf; paste; samples; file type, size, binary content, document count, question length and request size limits; session expiry and eviction; extractive answers with citations; refusal without calling the model; streamed LLM answers with invented citations dropped; model refusal and missing citations; fallback when the model is down; the injection badge and quarantine; security headers; the key never reaching the browser.
 
 ## Limitations
 
@@ -133,7 +185,10 @@ Set `LLM_BASE_URL` and `LLM_API_KEY` to use a hosted OpenAI-compatible provider 
 - One small embedding model and no re-ranker.
 - The language models are 2 to 3 billion parameters, quantised, on a laptop; larger models would answer more accurately. The language-model tests use samples of a few dozen to 150 questions, so differences of a few points are not meaningful.
 - Answer correctness is a string match against reference answers; it does not judge fluency.
-- The live demo runs keyword retrieval in the browser; the vector store and the language models run in the Python pipeline.
+- The GitHub Pages site runs keyword retrieval in the browser; embeddings, PDFs and language-model answers need the FastAPI service.
+- The service's refusal gate is a keyword-coverage (and, with embeddings, similarity) threshold, not a trained classifier; it can refuse paraphrased questions or pass off-topic ones that share words. Its thresholds were set by hand, not measured on the SQuAD set.
+- The injection detector is a pattern list: it catches the six tested attack styles, not every possible attack.
+- The free Render instance sleeps when idle and runs BM25 only; sessions live in one process's memory, so they are lost on restart and not shared across instances.
 
 ## Data
 

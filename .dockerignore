@@ -1,0 +1,12 @@
+.git
+.venv
+.venv-conda
+node_modules
+out
+results
+tests
+e2e
+docs/screenshots
+docs/img
+*.pyc
+.env
