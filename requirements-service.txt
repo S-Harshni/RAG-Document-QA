@@ -1,0 +1,7 @@
+# The live service, BM25-only (fits a free CPU instance). Add sentence-transformers for hybrid retrieval.
+numpy>=2.0
+httpx>=0.27
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pypdf>=4.0

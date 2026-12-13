@@ -105,3 +105,38 @@ def parse_response(text: str, passages: int) -> dict | None:
     valid = sorted({c for c in cited if isinstance(c, int) and not isinstance(c, bool) and 1 <= c <= passages})
     return {"answerable": data["answerable"], "answer": data["answer"].strip(), "citations": valid,
             "dropped_citations": len(cited) - len(valid)}
+
+
+# ---------- streamed answers with inline citations (used by the live service) ----------
+CITED_RULES = (
+    "You answer questions using only the numbered passages you are given.\n"
+    "- Write a short, direct answer in plain prose (at most four sentences).\n"
+    "- After every claim, cite the passage it came from in square brackets, like [2] or [1][3]. "
+    "Only cite passage numbers you were given.\n"
+    f'- If the passages do not contain the answer, reply with exactly "{REFUSAL}" and nothing else.\n'
+    "- Do not use outside knowledge."
+) + DEFENCE
+CITATION = re.compile(r"\[(\d{1,3})\]")
+
+
+def format_numbered_passages(numbered: list[tuple[int, Chunk]]) -> str:
+    """Like `format_passages`, but keeps the caller's passage numbers (some retrieved chunks may be withheld)."""
+    return "\n".join(f'<passage id="{n}" title="{c.title.replace(chr(34), chr(39))}">'
+                     f'{c.text.replace("<", "(").replace(">", ")")}</passage>' for n, c in numbered)
+
+
+def build_cited_messages(question: str, numbered: list[tuple[int, Chunk]]) -> list[dict]:
+    return [{"role": "system", "content": CITED_RULES},
+            {"role": "user", "content": f"{format_numbered_passages(numbered)}\n\nQuestion: {question}"}]
+
+
+def is_refusal(text: str) -> bool:
+    core = re.sub(r"[^a-z ]", "", text.lower()).strip()
+    return not core or core == re.sub(r"[^a-z ]", "", REFUSAL.lower()).strip()
+
+
+def parse_citations(text: str, allowed: set[int]) -> dict:
+    """Citation markers in a prose answer: the valid ones, in order of first use, and how many were invented."""
+    found = [int(m) for m in CITATION.findall(text)]
+    valid = list(dict.fromkeys(n for n in found if n in allowed))
+    return {"citations": valid, "dropped_citations": sum(1 for n in found if n not in allowed)}
