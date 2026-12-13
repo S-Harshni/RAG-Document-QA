@@ -1,30 +1,8 @@
-// The Ask tab runs keyword retrieval (BM25) in the browser over the same chunks as the Python code.
-// Dense retrieval and the language models need a model, so their measured results are shown in the other tabs.
+// Tabs of the site. Workspace (workspace.js) answers questions over your own documents; the SQuAD demo runs
+// the keyword retriever (rag.js) in the browser over the evaluation corpus; the rest show measured results.
 
-const STOP = new Set('a an and are as at be by for from has have in is it its of on or that the to was were what when where which who whom whose why how with did do does this these those there their than then into'.split(' '));
-const tokenize = t => (t.toLowerCase().match(/[a-z0-9]+/g) || []).filter(w => !STOP.has(w));
-
-function buildIndex(chunks, k1 = 1.5, b = 0.75) {
-  const postings = new Map(), lengths = [];
-  chunks.forEach((p, i) => {
-    const counts = new Map(), toks = tokenize(p.t + ' ' + p.x);
-    lengths.push(toks.length);
-    for (const w of toks) counts.set(w, (counts.get(w) || 0) + 1);
-    for (const [w, tf] of counts) { if (!postings.has(w)) postings.set(w, []); postings.get(w).push([i, tf]); }
-  });
-  const mean = lengths.reduce((a, c) => a + c, 0) / lengths.length;
-  const norm = lengths.map(l => k1 * (1 - b + b * l / mean));
-  return query => {
-    const score = new Float32Array(chunks.length);
-    for (const w of new Set(tokenize(query))) {
-      const list = postings.get(w);
-      if (!list) continue;
-      const idf = Math.log(1 + (chunks.length - list.length + 0.5) / (list.length + 0.5));
-      for (const [i, tf] of list) score[i] += idf * tf * (k1 + 1) / (tf + norm[i]);
-    }
-    return [...score.keys()].filter(i => score[i] > 0).sort((x, y) => score[y] - score[x]).slice(0, 5).map(i => ({ i, score: score[i] }));
-  };
-}
+const tokenize = RAG.tokenize;
+const buildIndex = chunks => RAG.bm25(chunks);
 
 function bestSentence(question, text) {
   const terms = new Set(tokenize(question));
@@ -41,11 +19,15 @@ const NAMES = { zero_shot: 'Zero-shot', few_shot: 'Few-shot', chain_of_thought: 
 const HYBRID = 'Hybrid (rank fusion)', BM25 = 'BM25 (keywords)', DENSE = 'Dense (vector store)';
 const pctCol = (label, key) => ({ label, key, num: true, format: F.pct });
 
+let BACKEND = null;
+
 const TABS = {
-  Ask(D) {
+  Workspace(D) { return workspaceTab(D, BACKEND); },
+
+  'SQuAD demo'(D) {
     const search = buildIndex(D.chunks);
     const result = h('div', {});
-    const input = h('input', { id: 'q', 'aria-label': 'Question', placeholder: 'Ask a question about the documents', autocomplete: 'off' });
+    const input = h('input', { id: 'q', 'aria-label': 'Question about the SQuAD documents', placeholder: 'Ask a question about the 48 Wikipedia articles', autocomplete: 'off' });
     function ask(question) {
       input.value = question;
       const hits = search(question);
@@ -61,10 +43,10 @@ const TABS = {
           return h('div', { class: 'passage' }, h('span', { class: 'rank', text: `${n + 1} · score ${x.score.toFixed(1)} · ` }), h('b', { class: 't', text: p.t }), h('div', {}, body));
         }));
     }
-    const form = h('form', { class: 'ask', onsubmit: e => { e.preventDefault(); const q = input.value.trim(); if (q) ask(q); } }, input, h('button', { type: 'submit', text: 'Ask' }));
+    const form = h('form', { class: 'ask', onsubmit: e => { e.preventDefault(); const q = input.value.trim(); if (q) ask(q); } }, input, h('button', { type: 'submit', class: 'btn primary', text: 'Search' }));
     ask(D.examples[0]);
     return section(
-      intro(`Type a question about any of the ${D.retrieval.dataset.documents} documents. This tab runs the keyword retriever in your browser over the same ${F.int(D.chunks.length)} chunks the Python pipeline uses, and quotes the best-matching sentence. The full pipeline adds a vector store and a language model; their measured results are in the other tabs.`),
+      h('div', { class: 'mode mode-static', role: 'note' }, h('span', { class: 'mode-dot', 'aria-hidden': 'true' }), h('div', {}, h('strong', { text: 'In-browser BM25 over the evaluation corpus' }), h('p', { text: `Ask about any of the ${D.retrieval.dataset.documents} SQuAD v1.1 dev articles. The keyword retriever runs in your browser over the same ${F.int(D.chunks.length)} chunks the Python pipeline was scored on, and quotes the best-matching sentence. No language model runs here.` }))),
       form, h('div', { class: 'chips' }, D.examples.slice(0, 6).map(e => h('button', { type: 'button', text: e, onclick: () => ask(e) }))),
       grid(h('figure', { class: 'card wide' }, result)));
   },
@@ -189,33 +171,71 @@ const TABS = {
   },
 };
 
+async function detectBackend(D) {
+  if (location.hostname.endsWith('github.io')) return staticBackend(D);   // Pages never has the API
+  try {
+    const r = await fetch('api/health', { headers: { Accept: 'application/json' } });
+    if (r.ok && (r.headers.get('content-type') || '').includes('json')) {
+      const health = await r.json();
+      if (health.status === 'ok') return liveBackend(health);
+    }
+  } catch { /* no server: GitHub Pages or a plain file server */ }
+  return staticBackend(D);
+}
+
 (async function main() {
-  const D = await (await fetch('data.json')).json();
+  const mainEl = document.getElementById('main'), nav = document.getElementById('tabs');
+  let D;
+  try {
+    D = await (await fetch('data.json')).json();
+  } catch {
+    mainEl.replaceChildren(h('div', { class: 'refusal error' }, h('strong', { text: 'Could not load data.json' }), h('p', { text: 'Serve the docs/ folder over HTTP (for example python -m http.server -d docs) rather than opening the file directly.' })));
+    return;
+  }
+  BACKEND = await detectBackend(D);
   const ds = D.retrieval.dataset;
   if (!D.llm) for (const t of ['Language models', 'Safety', 'Agent']) delete TABS[t];
-  document.getElementById('lede').textContent =
-    `A retrieval-augmented question-answering pipeline over ${ds.documents} documents (${F.int(ds.words)} words): chunking, embeddings in a FAISS vector store, hybrid retrieval, three open-source language models, prompt-injection tests and a tool-using agent. Every part is measured.`;
-  document.getElementById('foot').textContent = `Data: ${ds.name}, ${ds.licence}. Built by S Harshni.`;
+  const pill = document.getElementById('runtime');
+  pill.textContent = BACKEND.live ? (BACKEND.health.llm.configured ? 'Live · LLM' : 'Live · extractive') : 'Static · in-browser';
+  pill.dataset.mode = BACKEND.live ? 'live' : 'static';
+  document.getElementById('foot').textContent = `Evaluation data: ${ds.name}, ${ds.licence}. Built by S Harshni.`;
 
-  const mainEl = document.getElementById('main'), nav = document.getElementById('tabs');
   const names = Object.keys(TABS), built = {};
   const slug = n => n.toLowerCase().replace(/\s+/g, '-');
-  function open(name) {
+  function open(name, focus) {
     hideTip();
-    for (const b of nav.children) b.setAttribute('aria-selected', String(b.textContent === name));
+    for (const b of nav.children) {
+      const on = b.textContent === name;
+      b.setAttribute('aria-selected', String(on));
+      b.tabIndex = on ? 0 : -1;
+      if (on && focus) b.focus();
+    }
     for (const el of mainEl.children) el.hidden = true;
-    built[name] ??= mainEl.appendChild(TABS[name](D));
+    built[name] ??= mainEl.appendChild(Object.assign(TABS[name](D), { id: 'panel-' + slug(name) }));
+    built[name].setAttribute('role', 'tabpanel');
+    built[name].setAttribute('aria-labelledby', 'tab-' + slug(name));
     built[name].hidden = false;
     history.replaceState(null, '', '#' + slug(name));
     renderAll();
   }
-  nav.append(...names.map(n => h('button', { type: 'button', role: 'tab', text: n, onclick: () => open(n) })));
+  nav.setAttribute('role', 'tablist');
+  nav.append(...names.map(n => h('button', { type: 'button', role: 'tab', id: 'tab-' + slug(n), 'aria-controls': 'panel-' + slug(n), text: n, onclick: () => open(n) })));
+  nav.addEventListener('keydown', e => {
+    const i = names.indexOf(document.activeElement?.textContent);
+    if (i < 0) return;
+    const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: names.length - 1 }[e.key];
+    if (next == null) return;
+    e.preventDefault();
+    open(names[(next + names.length) % names.length], true);
+  });
+  mainEl.replaceChildren();
   open(names.find(n => '#' + slug(n) === location.hash) || names[0]);
 
   let timer;
   addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(renderAll, 150); });
   const btn = document.getElementById('theme');
-  const dark = () => (document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark';
-  btn.textContent = dark() ? 'Light mode' : 'Dark mode';
-  btn.addEventListener('click', () => { document.documentElement.dataset.theme = dark() ? 'light' : 'dark'; btn.textContent = dark() ? 'Light mode' : 'Dark mode'; });
+  const dark = () => document.documentElement.dataset.theme !== 'light';   // dark first
+  const label = () => { btn.setAttribute('aria-label', dark() ? 'Switch to light theme' : 'Switch to dark theme'); btn.textContent = dark() ? 'Light' : 'Dark'; };
+  label();
+  btn.addEventListener('click', () => { document.documentElement.dataset.theme = dark() ? 'light' : 'dark'; label(); });
 })();
